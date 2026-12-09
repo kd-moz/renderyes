@@ -20,7 +20,7 @@ exports; each package's `package.json` defines its public entry points.
 | `composeTimeoutMs` | 45 seconds         | Browser-side abort deadline for `/api/compose`. Keep the server deadline at or below it.                                                                       |
 | `savedViewParam`   | `"iv"`             | Query parameter containing an owner-scoped saved-view id. Set to `false` to manage URLs yourself.                                                              |
 | `getAuthHeaders`   | —                  | Returns the visitor's request headers and may refresh credentials asynchronously. Cookies are sent with `credentials: "include"`.                              |
-| `onAction`         | —                  | Receives every action a rendered component raises (`useViewAction`), with `surfaceId`, `sourceComponentId` and the component's `context`. The service takes no part. |
+| `onAction`         | —                  | Receives every action a rendered component raises (`useViewAction`), with `surfaceId`, `sourceComponentId` and the component's `context`. For a declared action that `runs` a catalog action, the service's answer is on `outcome` by the time this is called. |
 
 ### `ViewWorkspace` props
 
@@ -76,7 +76,13 @@ Visitor routes are called by `@renderyes/react`; admin routes are gated by
   see `INTEGRATION.md` §2.1).
 - `allowedUpstreamOrigins` fails closed when omitted or empty.
 - `viewStore` enables saving; `resolveViewOwner` authorizes every plan-addressed
-  action, including refine, revise, save, and reopen.
+  action, including refine, revise, save, and reopen, and binds a confirmation
+  token to the visitor for a catalog action whose policy says `confirm`.
+- `actionRuntimes` holds the code behind the catalog's declared `actions`
+  (`defineAction` / `compileActions`), matched by id; `actionConfirmations`
+  replaces the per-process confirmation store for multi-replica hosts.
+  `host.auditAction` must be wired for any action to run. `POST /api/actions`
+  is the visitor route; `runAction` is the method behind it.
 - `catalogStore` persists published catalogs. Call
   `restorePublishedCatalogs()` once before accepting requests.
 - `allowCompose`, `planDeadlineMs`, `composeDeadlineMs`, and the contract budget

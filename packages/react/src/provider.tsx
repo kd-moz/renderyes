@@ -128,9 +128,13 @@ export interface ViewConfig {
   /**
    * Receives every action a rendered component raises — a visitor's confirm,
    * approval, "check again" — with the surface and component instance it
-   * came from. What the action does is the host's to decide and run; the
-   * service composes read-only views and takes no part in it. Called after
-   * the surface's own `onAction`, when one is set.
+   * came from. Called after the surface's own `onAction`, when one is set.
+   *
+   * For a press the component declares with no `runs`, what it does is the
+   * host page's to decide and run here. For one that `runs` a catalog action,
+   * the service has already answered by the time this is called, and the
+   * answer is on `action.outcome`: done with the host's own result, a
+   * confirmation the component is now showing, or a refusal.
    */
   onAction?: ViewActionListener;
 }

@@ -1,7 +1,11 @@
 import { A2uiSurface } from "@a2ui/react/v0_9";
 import { MessageProcessor, type A2uiMessage } from "@a2ui/web_core/v0_9";
 import { Component, useMemo, type ErrorInfo, type ReactNode } from "react";
-import { useActionListener, type ViewActionListener } from "./actions.js";
+import {
+  SurfaceActionContext,
+  useActionListener,
+  type ViewActionListener,
+} from "./actions.js";
 import { RenderBoundary } from "./isolated-view.js";
 import { useChromeOptions, useChromeState } from "./chrome-state.js";
 import { SurfacePanels, panelHeading, topLevelPanelIds } from "./panels.js";
@@ -103,7 +107,11 @@ export interface ViewSurfaceProps {
  * lived in every call site and pinning was available only from the one that
  * knew to ask.
  */
-export function ViewSurface({ messages: given, panels = false, onAction }: ViewSurfaceProps) {
+export function ViewSurface({
+  messages: given,
+  panels = false,
+  onAction,
+}: ViewSurfaceProps) {
   const session = useViewCompose();
   const messages = given ?? session.messages;
   const { catalog, config } = useView();
@@ -175,7 +183,16 @@ export function ViewSurface({ messages: given, panels = false, onAction }: ViewS
         {panels ? (
           <PanelledSurface messages={messages} />
         ) : (
-          surfaces.map((surface) => <A2uiSurface key={surface.id} surface={surface} />)
+          // Each surface tells the components inside it which surface they
+          // are in and whose listeners to reach — see `SurfaceActionContext`.
+          surfaces.map((surface) => (
+            <SurfaceActionContext.Provider
+              key={surface.id}
+              value={{ surfaceId: surface.id, listener: onViewAction }}
+            >
+              <A2uiSurface surface={surface} />
+            </SurfaceActionContext.Provider>
+          ))
         )}
       </SurfaceErrorBoundary>
     </RenderBoundary>

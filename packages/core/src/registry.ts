@@ -36,6 +36,18 @@ export interface ComponentPolicy {
 export interface ActionDefinition {
   /** What the action means, for a developer reading the catalog. */
   description: string;
+  /**
+   * The capability-catalog action this press runs on the server, by id.
+   *
+   * Absent, the press is the host page's to handle (`onAction`) and the
+   * service takes no part. Present, the browser sends the press to
+   * `/api/actions` and the server runs the named action — after checking
+   * that the published UI catalog says this component, under this name,
+   * runs it. That check is why the wiring is declared here rather than
+   * sent with the press: a request cannot name an action its component was
+   * not registered to run.
+   */
+  runs?: string;
 }
 
 export interface ComponentDefinition<

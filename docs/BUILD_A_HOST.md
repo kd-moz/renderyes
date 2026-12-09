@@ -104,6 +104,7 @@ dependency, even when the frontend already declares it.
 | Components | Semantic ID, description, closed props, compatible data slots                                    | React implementation and registered renderer paths          |
 | UI         | Approved composition intent                                                                      | Markup, CSS, responsive behavior, formatters                |
 | A2UI       | Downstream trusted messages                                                                      | Compilation and immutable data bindings                     |
+| Actions    | Nothing — the planner manifest carries none and a plan cannot name one                           | Descriptor, runtime, confirmation tokens, audit line        |
 
 Additional enforced boundaries:
 
@@ -119,7 +120,9 @@ Additional enforced boundaries:
 - The browser receives no model, data, or indexing credentials; identity/authorization params
   never pass through the model.
 - Loaders enforce the host's own authorization; the model cannot widen access.
-- State-changing actions are unsupported; the current capability surface is read-only.
+- Composition is read-only. A registered action runs only from a visitor's press on a component
+  the published UI catalog wires to it, under the visitor's session, with the input validated and
+  identity resolved server-side, confirmed where the policy asks, and audited on every outcome.
 - Saved views are owner-scoped. Prompt retention and model-training policy are
   controlled by the host and its selected model provider.
 

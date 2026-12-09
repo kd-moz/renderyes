@@ -513,13 +513,23 @@ export function defineComponent(
   // arrives under a name nothing listens for.
   for (const [actionName, action] of Object.entries(definition.actions ?? {})) {
     assertId(actionName, `Component ${definition.id} action`);
-    const keys = Object.keys(action);
-    if (keys.length !== 1 || keys[0] !== "description") {
+    const unknown = Object.keys(action).filter((key) => key !== "description" && key !== "runs");
+    if (unknown.length > 0) {
       throw new Error(
-        `Component ${definition.id} action ${actionName} may declare only description`,
+        `Component ${definition.id} action ${actionName} may declare only description and runs, not ${unknown.join(", ")}`,
       );
     }
     assertNonEmpty(action.description, `Component ${definition.id} action ${actionName} description`);
+    if (action.runs !== undefined) {
+      // The catalog action id this press runs. Its existence is checked where
+      // both halves are published — the server refuses a press whose pair is
+      // not declared — so here only the shape is.
+      if (typeof action.runs !== "string" || !/^[A-Za-z][A-Za-z0-9._-]*$/.test(action.runs)) {
+        throw new Error(
+          `Component ${definition.id} action ${actionName} runs must be a capability-catalog action id`,
+        );
+      }
+    }
   }
 
   const coreDefinition = defineCoreComponent(definition);
