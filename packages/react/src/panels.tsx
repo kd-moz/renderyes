@@ -1,6 +1,7 @@
 import { DeferredChild, basicCatalog } from "@a2ui/react/v0_9";
 import { MessageProcessor, type A2uiMessage } from "@a2ui/web_core/v0_9";
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useActionListener } from "./actions.js";
 import { RenderBoundary } from "./isolated-view.js";
 import { useView } from "./provider.js";
 import { SurfaceErrorBoundary, ViewSurface } from "./surface.js";
@@ -299,6 +300,7 @@ export function SurfacePanels({
   onRemove,
 }: SurfacePanelsProps) {
   const { catalog, config } = useView();
+  const onViewAction = useActionListener();
   const panels = useMemo(() => topLevelPanelIds(messages), [messages]);
   const root = useMemo(() => findRootRecord(messages), [messages]);
 
@@ -317,7 +319,7 @@ export function SurfacePanels({
   const { surface, processError } = useMemo(() => {
     if (!takeOver || messages.length === 0) return { surface: null, processError: null };
     try {
-      const processor = new MessageProcessor([catalog]);
+      const processor = new MessageProcessor([catalog], onViewAction);
       processor.processMessages([...messages]);
       const surfaces = Array.from(processor.model.surfacesMap.values());
       return { surface: surfaces[0] ?? null, processError: null };
@@ -328,7 +330,7 @@ export function SurfacePanels({
           cause instanceof Error ? cause.message : "Could not read the composed result.",
       };
     }
-  }, [takeOver, catalog, messages]);
+  }, [takeOver, catalog, messages, onViewAction]);
 
   // The previous path's per-panel message sets, keyed by nodeId so a reorder
   // of the wrappers never rebuilds a panel's messages reference.

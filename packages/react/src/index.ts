@@ -44,6 +44,16 @@ export type { BeyondPageCount } from "./slot-count.js";
 export { ViewProvider, useView } from "./provider.js";
 export type { ViewConfig, ViewContextValue } from "./provider.js";
 
+/**
+ * Actions: what a visitor does from a rendered component, carried back to the
+ * host. Declared on the component (`actions`), raised from inside it with
+ * `useViewAction`, received through `onAction` on the provider or the
+ * surface. The service takes no part — composition stays read-only.
+ */
+export { useViewAction } from "./actions.js";
+export type { RaiseViewAction, ViewAction, ViewActionListener } from "./actions.js";
+export type { ActionDefinition } from "@renderyes/core";
+
 export { ViewLauncher } from "./launcher.js";
 export { ViewWorkspace } from "./workspace.js";
 export type { ViewWorkspaceProps } from "./workspace.js";

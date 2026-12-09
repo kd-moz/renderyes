@@ -588,6 +588,37 @@ lower-level call it's built on, for a component that can't be one file with one
 default export — a component built by a factory, or one whose contract is
 computed at startup.
 
+**Actions.** A view can carry what a visitor does from it — a confirm, an
+approval, a "check again" — back to the host. Declare the names on the spec,
+raise one from inside the component with `useViewAction`, and receive it on
+the provider (or on a `ViewSurface`, when a host keeps several on screen):
+
+```tsx
+export const spec = defineView({
+  id: "SetupPreview",
+  description: "The setup as understood, with a confirm button.",
+  dataSlots: { draft: { accepts: [{ shape: "record" }] } },
+  actions: { confirm: { description: "The visitor confirms this exact draft." } },
+});
+
+export default function SetupPreview({ draft }: ViewProps<typeof spec, { draft: Draft }>) {
+  const act = useViewAction();
+  return <button onClick={() => act("confirm", { draftId: draft.id })}>Confirm</button>;
+}
+
+<ViewProvider config={{ ..., onAction: (action) => host.press(action) }}>
+```
+
+The host receives `{ name, surfaceId, sourceComponentId, timestamp, context }`:
+which surface, which plan node, and whatever the component attached. What the
+action does is the host's to decide and to run, against its own backend, with
+its own confirmation and authorization. The RenderYes service takes no part: it
+composes read-only views, the planner never sets or calls an action, and a
+name the component raises without declaring is dropped with a console warning.
+The declared actions are published with the UI catalog, so the catalog says
+what each component can do and a change to them changes the registration
+fingerprint.
+
 That's the entire frontend integration. `ViewLauncher` renders a
 floating button inside a Shadow DOM boundary (`IsolatedView`) so host CSS
 can't break it and its styles can't leak onto the host page; clicking it

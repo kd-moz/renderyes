@@ -1,6 +1,7 @@
 import { Catalog } from "@a2ui/web_core/v0_9";
 import { basicCatalog } from "@a2ui/react/v0_9";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+import type { ViewActionListener } from "./actions.js";
 import type { RegisteredHostComponent } from "./define-host-component.js";
 import { ComposeSessionProvider } from "./use-compose.js";
 import { ViewChromeProvider } from "./chrome-state.js";
@@ -124,6 +125,14 @@ export interface ViewConfig {
    * so a host relying on cookies loses nothing by leaving this unset.
    */
   getAuthHeaders?: () => Record<string, string> | Promise<Record<string, string>>;
+  /**
+   * Receives every action a rendered component raises — a visitor's confirm,
+   * approval, "check again" — with the surface and component instance it
+   * came from. What the action does is the host's to decide and run; the
+   * service composes read-only views and takes no part in it. Called after
+   * the surface's own `onAction`, when one is set.
+   */
+  onAction?: ViewActionListener;
 }
 
 export interface ViewContextValue {
