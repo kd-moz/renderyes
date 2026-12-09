@@ -711,14 +711,90 @@ export default function SetupPreview({ draft }: ViewProps<typeof spec, { draft: 
 ```
 
 The host receives `{ name, surfaceId, sourceComponentId, timestamp, context }`:
-which surface, which plan node, and whatever the component attached. What the
-action does is the host's to decide and to run, against its own backend, with
-its own confirmation and authorization. The RenderYes service takes no part: it
-composes read-only views, the planner never sets or calls an action, and a
-name the component raises without declaring is dropped with a console warning.
-The declared actions are published with the UI catalog, so the catalog says
-what each component can do and a change to them changes the registration
-fingerprint.
+which surface, which plan node, and whatever the component attached. Declared
+this way, what the action does is the host page's to decide and to run. The
+planner never sets or calls an action, and a name the component raises without
+declaring is dropped with a console warning. The declared actions are published
+with the UI catalog, so the catalog says what each component can do and a
+change to them changes the registration fingerprint.
+
+**Actions the service runs.** A press can also run a write the host registered
+in the capability catalog, with the same gates a read has. Register the action
+beside the reads — in code, because the write is the host's own function:
+
+```ts
+import { compileActions, defineAction } from "@renderyes/capability-catalog/server";
+
+const actions = compileActions([
+  defineAction({
+    id: "setup.confirm",
+    version: "1.0.0",
+    purpose: "Confirm this setup, so the emailed link applies it.",
+    inputSchema: z.strictObject({ draftId: z.string() }),
+    outputSchema: z.strictObject({ status: z.literal("confirmed") }),
+    requiredSessionKeys: ["visitorId"],
+    sourceIds: ["drafts"],
+    policy: { authentication: "session", confirm: true },
+    execute: async ({ draftId }, { identity }) => {
+      await drafts.confirm(draftId, identity.visitorId as string);
+      return { ok: true, data: { status: "confirmed" } };
+    },
+  }),
+]);
+
+// The descriptors travel in the published catalog, hashed like a read's;
+// the runtimes stay in the server's config.
+await renderYesServer.publishReviewedCatalog({
+  catalog: { ...compiled.catalog, actions: actions.descriptors },
+  bindings,
+});
+const renderYesServer = createViewServer({
+  ...,
+  actionRuntimes: actions.runtimes,
+  host: { ..., auditAction: (event) => auditLog.write(event) },
+});
+```
+
+Then say which press runs it, on the component:
+
+```ts
+actions: { confirm: { description: "The visitor confirms this exact draft.", runs: "setup.confirm" } },
+```
+
+The press now goes to `POST /api/actions` before the host's `onAction` sees
+it, and `act()` resolves to what the service answered:
+
+```tsx
+const outcome = await act("confirm", { draftId: draft.id });
+if (outcome.status === "confirm") {
+  // Show outcome.confirmation.purpose and a yes button, then:
+  await act(
+    "confirm",
+    { draftId: draft.id },
+    { confirmation: outcome.confirmation.token },
+  );
+}
+```
+
+What the service checks, in order, before the host's `execute` runs: the
+published UI catalog wires this component and name to this action
+(`ACTION_NOT_DECLARED` otherwise); the session resolves and, for
+`authentication: "session"`, is signed in; every `requiredPermissions` entry
+holds; every `requiredSessionKeys` value resolves from the session — the input
+can never name one; the input matches the declared schema; the host's
+`allowExecution` does not veto. A `confirm: true` policy answers the first
+press with `status: "confirmation-required"` and a single-use token bound to
+this visitor (`resolveViewOwner` is required) and this exact input, valid for
+ten minutes; only the second press, carrying it, runs. Every run, refusal and
+failure is reported to `host.auditAction` with the validated input and the
+resolved identity, and awaited — a host with no `auditAction` gets
+`CONFIGURATION_ERROR` instead of an unaudited write. The browser receives one
+visitor-safe sentence per failure code; the host's own error text goes only to
+the audit line.
+
+The planner is not involved at any point. The manifest a model reads carries
+no actions and a plan cannot name one, so no prompt — typed or injected — can
+trigger a write.
 
 That's the entire frontend integration. `ViewLauncher` renders a
 floating button inside a Shadow DOM boundary (`IsolatedView`) so host CSS
@@ -1241,10 +1317,12 @@ Six limits, all overridable:
 
 ## Current scope
 
-- **Actions / mutations.** Everything above is read-only composition. Anything
-  that changes state is a separate, later integration, and the bar it will have
-  to meet is explicit registration, server-side authorization, validation,
-  confirmation and auditing — not a capability that happens to write.
+- **Actions / mutations.** Composition is read-only. A write runs only as a
+  registered action from a visitor's press on a component wired to it — §4
+  "Actions the service runs" — with server-side authorization, validation,
+  confirmation where the policy asks, and an audit line for every outcome.
+  Actions bound to OpenAPI or GraphQL operations, and a review-app step for
+  approving them, are not built: today an action is the host's own code.
 - **Multi-tenant catalog namespaces.** `createCapabilityCatalogStore` and
   `createSiteCatalogStore` are in-memory because a published capability holds a
   live executor closure. Durability is

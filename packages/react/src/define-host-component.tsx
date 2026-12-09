@@ -2,7 +2,11 @@ import {
   createComponentImplementation,
   type ReactComponentImplementation,
 } from "@a2ui/react/v0_9";
-import { DynamicValueSchema, type ComponentApi } from "@a2ui/web_core/v0_9";
+import {
+  DynamicValueSchema,
+  type ComponentApi,
+  type ComponentContext,
+} from "@a2ui/web_core/v0_9";
 import {
   defineComponent,
   defineProps,
@@ -290,13 +294,13 @@ export function defineHostComponent<Props extends Record<string, JsonValue>>(
       : {}),
     ...(input.actions ? { actions: { ...input.actions } } : {}),
   });
-  const declaredActions = new Set(Object.keys(input.actions ?? {}));
+  const declaredActions: Readonly<Record<string, ActionDefinition>> = Object.freeze({
+    ...(input.actions ?? {}),
+  });
 
   const declaredReads = Object.entries(input.dataSlots ?? {}).flatMap(
     ([slotName, slot]) =>
-      slot.reads && slot.reads.length > 0
-        ? [[slotName, slot.reads] as const]
-        : [],
+      slot.reads && slot.reads.length > 0 ? [[slotName, slot.reads] as const] : [],
   );
 
   // `createComponentImplementation` calls its render component as
@@ -315,7 +319,7 @@ export function defineHostComponent<Props extends Record<string, JsonValue>>(
   const Adapter: FC<{
     props: Props;
     buildChild: unknown;
-    context: { dispatchAction: (action: unknown) => Promise<void> };
+    context: Pick<ComponentContext, "dispatchAction" | "componentModel">;
   }> = ({ props: resolvedProps, context }) => {
     // Data-bind time is the only moment both sides of the field-level
     // agreement are visible: what the view declared it reads, and what the
@@ -329,15 +333,16 @@ export function defineHostComponent<Props extends Record<string, JsonValue>>(
       );
     }
     // The dispatch is this instance's: A2UI's component context knows which
-    // surface and which node the press came from, and stamps both on the
-    // action before any listener sees it. Provided whether or not the
-    // component declares actions, so `useViewAction` can tell "undeclared
-    // name" from "not a registered component".
+    // node the press came from, and the surface it is in provides its own
+    // id. Provided whether or not the component declares actions, so
+    // `useViewAction` can tell "undeclared name" from "not a registered
+    // component".
     return createElement(
       ActionDispatchContext.Provider,
       {
         value: {
           componentId: input.id,
+          nodeId: context.componentModel.id,
           declared: declaredActions,
           dispatch: (payload) => context.dispatchAction(payload),
         },
