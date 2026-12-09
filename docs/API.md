@@ -20,6 +20,7 @@ exports; each package's `package.json` defines its public entry points.
 | `composeTimeoutMs` | 45 seconds         | Browser-side abort deadline for `/api/compose`. Keep the server deadline at or below it.                                                                       |
 | `savedViewParam`   | `"iv"`             | Query parameter containing an owner-scoped saved-view id. Set to `false` to manage URLs yourself.                                                              |
 | `getAuthHeaders`   | —                  | Returns the visitor's request headers and may refresh credentials asynchronously. Cookies are sent with `credentials: "include"`.                              |
+| `onAction`         | —                  | Receives every action a rendered component raises (`useViewAction`), with `surfaceId`, `sourceComponentId` and the component's `context`. The service takes no part. |
 
 ### `ViewWorkspace` props
 

@@ -6,6 +6,7 @@ import {
   defineCatalog,
   defineComponent,
   defineRegistry,
+  fingerprintRegistry,
   migrateV1Layout,
   toA2UICatalogDefinition,
   validatePlan,
@@ -869,5 +870,28 @@ test("the structural cap is a safety bound, not a depth policy", () => {
       (issue) => issue.code === "max-depth" || /structural limit/.test(issue.message),
     ),
     false,
+  );
+});
+
+test("fingerprintRegistry changes when a component's actions change", () => {
+  const component = (actions) =>
+    defineComponent({
+      id: "SetupPreview",
+      version: "1.0.0",
+      description: "The setup as understood.",
+      props: { jsonSchema: { type: "object", properties: {} }, safeParse: () => ({ success: true, data: {} }) },
+      ...(actions ? { actions } : {}),
+    });
+  const fingerprintOf = (actions) =>
+    fingerprintRegistry({ id: "setup", version: "1.0.0", components: [component(actions)] });
+
+  assert.equal(fingerprintOf(undefined), fingerprintOf(undefined));
+  assert.notEqual(
+    fingerprintOf(undefined),
+    fingerprintOf({ confirm: { description: "The visitor confirms this exact draft." } }),
+  );
+  assert.notEqual(
+    fingerprintOf({ confirm: { description: "The visitor confirms this exact draft." } }),
+    fingerprintOf({ approve: { description: "The visitor approves this exact draft." } }),
   );
 });

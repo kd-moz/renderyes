@@ -26,6 +26,18 @@ export interface ComponentPolicy {
   weight?: number;
 }
 
+/**
+ * Something a visitor can do from a rendered component: a confirm, an
+ * approval, a "check again". Declared by the host on the component, raised by
+ * the host's own code when the visitor acts, and received by the host. The
+ * planner never sets one and never calls one — a plan names components and
+ * binds data; what a press does is the host's to decide and to run.
+ */
+export interface ActionDefinition {
+  /** What the action means, for a developer reading the catalog. */
+  description: string;
+}
+
 export interface ComponentDefinition<
   Props extends Record<string, JsonValue> = Record<string, JsonValue>,
 > {
@@ -36,6 +48,8 @@ export interface ComponentDefinition<
   slots?: Record<string, SlotDefinition>;
   policy?: ComponentPolicy;
   tags?: string[];
+  /** Actions the component may raise, by name. Absent means it raises none. */
+  actions?: Record<string, ActionDefinition>;
 }
 
 export interface Registry {
@@ -115,6 +129,7 @@ export function fingerprintRegistry(input: {
         slots: component.slots ?? {},
         policy: component.policy ?? {},
         tags: [...(component.tags ?? [])].sort(),
+        actions: component.actions ?? {},
       })),
   };
 
