@@ -499,3 +499,201 @@ test("runAction is never reachable from a plan: the planner manifest and the com
   const coverage = server.getCoverageReport("setup");
   assert.equal(JSON.stringify(coverage).includes("draft.confirm"), false);
 });
+
+test("an action bound to an OpenAPI operation runs through the same gate, with no host code", async () => {
+  const http = await import("node:http");
+  const upstreamCalls = [];
+  const upstream = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      upstreamCalls.push({ method: req.method, url: req.url, body: raw, auth: req.headers.authorization });
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ bookingId: "b1", internalMargin: 0.3 }));
+    });
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${upstream.address().port}`;
+  try {
+    const document = {
+      openapi: "3.1.0",
+      info: { title: "Hotel", version: "1.0.0" },
+      paths: {
+        "/rooms": {
+          get: {
+            operationId: "listRooms",
+            responses: {
+              "200": {
+                description: "Rooms",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "array",
+                      items: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        "/rooms/{roomId}/book": {
+          post: {
+            operationId: "bookRoom",
+            summary: "Book this room.",
+            parameters: [{ name: "roomId", in: "path", required: true, schema: { type: "string" } }],
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { type: "object", properties: { nights: { type: "integer" } }, required: ["nights"] },
+                },
+              },
+            },
+            responses: {
+              "201": {
+                description: "Booked",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      properties: { bookingId: { type: "string" }, internalMargin: { type: "number" } },
+                      required: ["bookingId"],
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const { createOpenApiCatalogInventory, compileApprovedOpenApiCatalog } = await import(
+      "@renderyes/capability-catalog/openapi"
+    );
+    const inventory = createOpenApiCatalogInventory({
+      document,
+      catalog: { id: "hotel", version: "1.0.0", description: "Hotel." },
+      source: { id: "hotel-api", label: "Hotel API" },
+      operations: [{ operationId: "listRooms", capabilityId: "rooms.list", dataTypeId: "room", resultShape: "collection" }],
+      actions: [{ operationId: "bookRoom", actionId: "rooms.book", requiredSessionKeys: ["visitorId"] }],
+    });
+    const compiled = compileApprovedOpenApiCatalog(document, inventory, {
+      schemaVersion: "1.0",
+      reviewSourceHash: inventory.reviewSourceHash,
+      operations: [
+        { capabilityId: "rooms.list", approvedVisitorParameters: [], approvedOutputFields: ["id"], policy: { authentication: "public" } },
+      ],
+      actions: [
+        {
+          actionId: "rooms.book",
+          approvedVisitorParameters: ["roomId", "body.nights"],
+          approvedOutputFields: ["bookingId"],
+          policy: { authentication: "session", confirm: true },
+        },
+      ],
+    });
+
+    const audited = [];
+    const server = createViewServer({
+      host: {
+        isAuthenticated: (session) => Boolean(session.token),
+        hasPermission: () => false,
+        getSessionValue: (session, key) => session[key],
+        auditAction: (event) => audited.push(event),
+      },
+      resolveSession: (request) => {
+        const token = request.headers.get("authorization")?.slice(7);
+        if (!token) throw new UnauthenticatedError("No session token present.");
+        return { token, visitorId: token };
+      },
+      resolveViewOwner: (session) => session.token,
+      allowedUpstreamOrigins: [new URL(baseUrl).origin],
+      upstreamCredentials: { hotel: "HOTEL_TEST_TOKEN" },
+      // The visitor's own identity reaches the upstream on a write too; the
+      // host's answer replaces the published key.
+      openapi: {
+        resolveHeaders: ({ actionId, identity }) =>
+          actionId === "rooms.book"
+            ? { authorization: `Bearer guest-${identity.visitorId}` }
+            : {},
+      },
+    });
+    process.env.HOTEL_TEST_TOKEN = "hotel-secret";
+    const publication = await server.publishReviewedCatalog({
+      catalog: compiled.catalog,
+      bindings: Object.fromEntries(compiled.bindings),
+      actionBindings: Object.fromEntries(compiled.actionBindings),
+      baseUrl,
+      credentialId: "hotel",
+    });
+    assert.equal(publication.actionCount, 1);
+    assert.deepEqual(publication.unboundActions, [], "the binding is the runtime");
+
+    const Rooms = defineComponent({
+      id: "Rooms",
+      version: "1.0.0",
+      description: "Rooms with a book button.",
+      props: defineProps({}),
+      renderer: { component: "Rooms", props: { rooms: { path: "/rooms" } } },
+      dataSlots: { rooms: { accepts: [{ dataTypeId: "room", shapes: ["collection"] }] } },
+      actions: { book: { description: "Book this room.", runs: "rooms.book" } },
+    });
+    await server.publishUiCatalog({
+      manifest: toSiteManifest(
+        defineSite({
+          id: "hotel",
+          name: "Hotel",
+          version: "1.0.0",
+          catalogId: "hotel",
+          components: [Rooms],
+          surfaces: [defineSurface({ id: "main", description: "Main.", componentIds: ["Rooms"], maxComponents: 1 })],
+        }),
+      ),
+    });
+
+    const handler = createViewHttpHandler(server, { requireAdmin: () => false });
+    const press = async (extra) => {
+      const response = await handler(
+        new Request("http://localhost:4200/api/actions", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer guest-1" },
+          body: JSON.stringify({
+            catalogId: "hotel",
+            actionId: "rooms.book",
+            input: { roomId: "r9", nights: 2, promoCode: "SNEAKY" },
+            origin: { componentId: "Rooms", actionName: "book", surfaceId: "main" },
+            ...extra,
+          }),
+        }),
+      );
+      return response.json();
+    };
+
+    const rejected = await press({});
+    assert.equal(rejected.ok, false, "an unapproved field is refused before anything is sent");
+    assert.equal(rejected.code, "INVALID_INPUT");
+    assert.deepEqual(upstreamCalls, []);
+
+    const pressBody = { input: { roomId: "r9", nights: 2 } };
+    const first = await press(pressBody);
+    assert.equal(first.status, "confirmation-required");
+    assert.equal(first.confirmation.purpose, "Book this room.");
+    assert.deepEqual(upstreamCalls, [], "nothing is sent until the visitor confirms");
+
+    const second = await press({ ...pressBody, confirmationToken: first.confirmation.token });
+    assert.equal(second.ok, false, "the upstream answered with a field the review did not expose");
+    assert.equal(second.code, "INVALID_RUNTIME_RESULT");
+    assert.deepEqual(upstreamCalls, [
+      { method: "POST", url: "/rooms/r9/book", body: '{"nights":2}', auth: "Bearer guest-guest-1" },
+    ]);
+    // The refused press is audited too; only the confirmed one reached the upstream.
+    assert.deepEqual(
+      audited.map((event) => [event.outcome, event.failureCode]),
+      [["refused", "INVALID_INPUT"], ["failed", "INVALID_RUNTIME_RESULT"]],
+    );
+  } finally {
+    delete process.env.HOTEL_TEST_TOKEN;
+    await new Promise((resolve) => upstream.close(resolve));
+  }
+});

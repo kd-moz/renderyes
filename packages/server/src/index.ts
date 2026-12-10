@@ -298,6 +298,48 @@ export interface GraphQlHostRequestContext<Session> {
   destinationOrigin: string;
 }
 
+/**
+ * What an OpenAPI header resolver is told. The REST counterpart of
+ * `GraphQlHostRequestContext`, with the executor's resolved `identity` added
+ * because a REST host usually scopes by a session value rather than by
+ * re-reading the session.
+ */
+export interface OpenApiHostRequestContext<Session> {
+  /** The opaque request originally passed to plan/compose/act. */
+  request: unknown;
+  /** The host-verified session returned by resolveSession. */
+  session: Session;
+  catalogId: string;
+  /** Set for a read. */
+  capabilityId?: string;
+  /** Set for an action. */
+  actionId?: string;
+  sourceId: string;
+  /** The declared session keys, resolved from the session by the executor. */
+  identity: Readonly<Record<string, unknown>>;
+  method: string;
+  /** Where this request is about to be sent, already checked against `allowedUpstreamOrigins`. */
+  endpoint: string;
+  destinationOrigin: string;
+}
+
+export interface OpenApiHostAdapter<Session> {
+  /**
+   * Resolve upstream headers per request from trusted session state.
+   *
+   * Without this, every OpenAPI call carries the one credential the publish
+   * named, and the visitor's identity never reaches the upstream — so an API's
+   * own per-user rules cannot apply. With it, the host decides per request:
+   * forward the visitor's token, add a user header, or return the service
+   * credential. Merged over the published `credentialId` headers, so a key the
+   * host returns wins. RenderYes never signs a visitor in; it only carries the
+   * host's answer to the upstream call.
+   */
+  resolveHeaders?: (
+    context: OpenApiHostRequestContext<Session>,
+  ) => Record<string, string> | Promise<Record<string, string>>;
+}
+
 export interface GraphQlHostAdapter<Session> {
   /**
    * Resolve upstream credentials from trusted request/session state. This is
@@ -324,6 +366,8 @@ export interface ViewServerConfig<Session> {
   resolveSession: (request: unknown) => Session | Promise<Session>;
   /** Required only when the host publishes GraphQL catalogs. */
   graphql?: GraphQlHostAdapter<Session>;
+  /** Optional per-request upstream headers for OpenAPI catalogs. */
+  openapi?: OpenApiHostAdapter<Session>;
   /**
    * Optional server-side semantic classifier used during onboarding review.
    * The classifier proposes business effects; it never approves an operation.
@@ -1901,6 +1945,7 @@ const VIEW_SERVER_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "contractTokenBudget",
   "contractTokenCeiling",
   "upstreamCredentials",
+  "openapi",
   "allowedUpstreamOrigins",
   "viewStore",
   "resolveViewOwner",
@@ -2979,6 +3024,14 @@ export function createViewServer<Session>(
     // The bindings carry destinations of their own that outrank `baseUrl`, so
     // they pass the same gate — see `assertAllowedBindings`.
     assertAllowedBindings(bindings as Record<string, unknown>);
+    // Actions compiled from the same review arrive as their own bindings and
+    // pass the same gate: a write's destination is no more the caller's to
+    // choose than a read's.
+    const actionBindings =
+      payload.actionBindings === undefined
+        ? undefined
+        : assertRecord(payload.actionBindings, "actionBindings");
+    if (actionBindings) assertAllowedBindings(actionBindings);
     const runtime: OpenApiRuntimeConfig = {
       ...(payload.baseUrl === undefined
         ? {}
@@ -2992,16 +3045,41 @@ export function createViewServer<Session>(
       },
     };
     const credentialHeaders = resolveUpstreamCredential(payload.credentialId);
-    if (credentialHeaders) {
+    const resolveHostHeaders = config.openapi?.resolveHeaders;
+    const catalogId = assertRecord(payload.catalog, "catalog").id as string;
+    if (credentialHeaders || resolveHostHeaders) {
       // Wrapped so the credential can be withheld for one probe request without
       // republishing the catalog. Withheld here rather than by asking the host's
       // resolver to withhold it: the whole point of the measurement is that a
       // host's beliefs about their own credential may be wrong, so a resolver
       // that honours the flag correctly is exactly what cannot be assumed. The
       // GraphQL transport withholds at the same seam.
-      runtime.headers = () => {
-        if (executionContext.getStore()?.withoutUpstreamCredential) return {};
-        return credentialHeaders();
+      runtime.headers = async (headerContext) => {
+        const active = executionContext.getStore();
+        if (active?.withoutUpstreamCredential) return {};
+        const fromCredential = credentialHeaders ? credentialHeaders() : {};
+        if (!resolveHostHeaders) return fromCredential;
+        if (!active) {
+          throw new Error("OpenAPI header resolution requires a trusted request context");
+        }
+        // The host's answer is merged over the published credential, so a
+        // visitor-scoped token replaces the service key rather than sitting
+        // beside it.
+        const fromHost = await resolveHostHeaders({
+          request: active.request,
+          session: active.session,
+          catalogId,
+          ...(headerContext.capabilityId !== undefined
+            ? { capabilityId: headerContext.capabilityId }
+            : {}),
+          ...(headerContext.actionId !== undefined ? { actionId: headerContext.actionId } : {}),
+          sourceId: headerContext.sourceId,
+          identity: headerContext.identity,
+          method: headerContext.method,
+          endpoint: headerContext.url,
+          destinationOrigin: new URL(headerContext.url).origin,
+        });
+        return { ...fromCredential, ...fromHost };
       };
     }
 
@@ -3009,6 +3087,7 @@ export function createViewServer<Session>(
       bindingKind: "openapi",
       catalog: payload.catalog as never,
       bindings: bindings as never,
+      ...(actionBindings ? { actionBindings: actionBindings as never } : {}),
       runtime,
       ...(config.actionRuntimes ? { actionRuntimes: config.actionRuntimes } : {}),
     });
@@ -4977,7 +5056,11 @@ export function createViewServer<Session>(
     if (!action?.policy.confirm) {
       // An unknown action reaches the executor so its refusal is audited there
       // with every other gate's.
-      return finish(await executeAction({ ...executorInput, confirmed: false }));
+      return finish(
+        await executionContext.run({ request: payload.request, session }, () =>
+          executeAction({ ...executorInput, confirmed: false }),
+        ),
+      );
     }
 
     // A confirmation is bound to a visitor, so it needs one. The same rule as
@@ -4991,7 +5074,10 @@ export function createViewServer<Session>(
     const inputJson = canonicalActionInput(payload.input);
 
     if (payload.confirmationToken === undefined) {
-      const authorized = await authorizeAction(executorInput);
+      const authorized = await executionContext.run(
+        { request: payload.request, session },
+        () => authorizeAction(executorInput),
+      );
       if (!authorized.ok) {
         await auditActionRefusal(
           actionId,
@@ -5045,7 +5131,13 @@ export function createViewServer<Session>(
       );
       return refused("CONFIRMATION_INVALID");
     }
-    return finish(await executeAction({ ...executorInput, confirmed: true }));
+    // Inside the request context, like a read: the OpenAPI header hook reads
+    // the session from there.
+    return finish(
+      await executionContext.run({ request: payload.request, session }, () =>
+        executeAction({ ...executorInput, confirmed: true }),
+      ),
+    );
   }
 
   return {
