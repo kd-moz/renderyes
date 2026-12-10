@@ -764,9 +764,7 @@ test("generation may carry constrainedDecoding, and only as a boolean", () => {
   withBadFlag.generation.constrainedDecoding = "yes";
   const rejected = validatePlan(withBadFlag, registry);
   assert.equal(rejected.ok, false);
-  assert.ok(
-    rejected.issues.some((issue) => issue.path.includes("constrainedDecoding")),
-  );
+  assert.ok(rejected.issues.some((issue) => issue.path.includes("constrainedDecoding")));
 
   // Absent stays legal — a custom provider is not forced to report it.
   assert.equal(validatePlan(plan(), registry).ok, true);
@@ -879,13 +877,43 @@ test("fingerprintRegistry changes when a component's actions change", () => {
       id: "SetupPreview",
       version: "1.0.0",
       description: "The setup as understood.",
-      props: { jsonSchema: { type: "object", properties: {} }, safeParse: () => ({ success: true, data: {} }) },
+      props: {
+        jsonSchema: { type: "object", properties: {} },
+        safeParse: () => ({ success: true, data: {} }),
+      },
       ...(actions ? { actions } : {}),
     });
   const fingerprintOf = (actions) =>
-    fingerprintRegistry({ id: "setup", version: "1.0.0", components: [component(actions)] });
+    fingerprintRegistry({
+      id: "setup",
+      version: "1.0.0",
+      components: [component(actions)],
+    });
 
   assert.equal(fingerprintOf(undefined), fingerprintOf(undefined));
+  // A component declaring no actions fingerprints exactly as it did before
+  // actions existed, so an upgrade does not mark every saved view stale.
+  assert.equal(
+    fingerprintOf(undefined),
+    fingerprintRegistry({
+      id: "setup",
+      version: "1.0.0",
+      components: [
+        {
+          id: "SetupPreview",
+          version: "1.0.0",
+          description: "The setup as understood.",
+          props: {
+            jsonSchema: { type: "object", properties: {} },
+            safeParse: () => ({ success: true, data: {} }),
+          },
+          get(id) {
+            return id === "SetupPreview" ? this : undefined;
+          },
+        },
+      ],
+    }),
+  );
   assert.notEqual(
     fingerprintOf(undefined),
     fingerprintOf({ confirm: { description: "The visitor confirms this exact draft." } }),

@@ -141,7 +141,10 @@ export function fingerprintRegistry(input: {
         slots: component.slots ?? {},
         policy: component.policy ?? {},
         tags: [...(component.tags ?? [])].sort(),
-        actions: component.actions ?? {},
+        // Omitted, not defaulted, when a component declares none: a key that
+        // appears on every component would change every fingerprint computed
+        // before actions existed, and mark every saved view stale on upgrade.
+        ...(component.actions ? { actions: component.actions } : {}),
       })),
   };
 
