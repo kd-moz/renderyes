@@ -228,7 +228,10 @@ published UI catalog wired that component and name to it, resolving the
 visitor's session, validating the input, and — when the policy says so —
 answering first with a single-use confirmation the visitor must send back.
 Every run, refusal and failure is audited; a host with no audit sink gets no
-actions at all.
+actions at all. Since 2026-12-10 the code behind an action may also be a
+binding to an operation in the host's OpenAPI description, decided in the
+same review as the reads — the gate chain is unchanged; only who wrote the
+last link differs.
 
 What did not change: the planner never sees an action. The manifest a model
 reads carries none, a plan cannot name one, and no prompt can trigger one.

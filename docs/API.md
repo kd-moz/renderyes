@@ -97,6 +97,9 @@ Visitor routes are called by `@renderyes/react`; admin routes are gated by
   prompts from the catalog without a language model (`SystemOneProviderConfig`,
   see `INTEGRATION.md` §2.1).
 - `allowedUpstreamOrigins` fails closed when omitted or empty.
+- `openapi.resolveHeaders` resolves upstream headers per request from the
+  verified session, for OpenAPI reads and bound actions alike; merged over the
+  published `credentialId` headers. Absent, the shared credential is used.
 - `viewStore` enables saving; `resolveViewOwner` authorizes every plan-addressed
   action, including refine, revise, save, and reopen, and binds a confirmation
   token to the visitor for a catalog action whose policy says `confirm`.
@@ -104,7 +107,9 @@ Visitor routes are called by `@renderyes/react`; admin routes are gated by
   (`defineAction` / `compileActions`), matched by id; `actionConfirmations`
   replaces the per-process confirmation store for multi-replica hosts.
   `host.auditAction` must be wired for any action to run. `POST /api/actions`
-  is the visitor route; `runAction` is the method behind it.
+  is the visitor route; `runAction` is the method behind it. An OpenAPI
+  publish may carry `actionBindings` from `compileApprovedOpenApiCatalog`, and
+  each becomes the runtime for the action it names.
 - `catalogStore` persists published catalogs. Call
   `restorePublishedCatalogs()` once before accepting requests.
 - `allowCompose`, `planDeadlineMs`, `composeDeadlineMs`, `maxPromptLength` and

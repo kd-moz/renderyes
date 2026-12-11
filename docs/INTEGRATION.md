@@ -761,6 +761,55 @@ Then say which press runs it, on the component:
 actions: { confirm: { description: "The visitor confirms this exact draft.", runs: "setup.confirm" } },
 ```
 
+**Or bind it from the API description, with no code.** A host whose API is
+described in OpenAPI names the state-changing operation in the same review
+that imports the reads, decides which fields a visitor may send, who may press
+it and whether it confirms, and the binding becomes the runtime:
+
+```ts
+import {
+  createOpenApiCatalogInventory,
+  compileApprovedOpenApiCatalog,
+  listOpenApiActionCandidates,
+  draftOpenApiActionSelections,
+} from "@renderyes/capability-catalog/openapi";
+
+// Optional: let the effect classifier draft the list of writes to review.
+const drafts = draftOpenApiActionSelections({
+  candidates: listOpenApiActionCandidates(document),
+  classifications, // from classifyOperationEffects, or POST /api/classify-operations
+});
+
+const inventory = createOpenApiCatalogInventory({
+  document, catalog, source, operations,
+  actions: [{ operationId: "bookRoom", actionId: "rooms.book", requiredSessionKeys: ["guestId"] }],
+});
+const compiled = compileApprovedOpenApiCatalog(document, inventory, {
+  ...decisions,
+  actions: [{
+    actionId: "rooms.book",
+    approvedVisitorParameters: ["roomId", "body.nights"],
+    approvedOutputFields: ["bookingId"],
+    policy: { authentication: "session", confirm: true },
+  }],
+});
+await renderYesServer.publishReviewedCatalog({
+  catalog: compiled.catalog,
+  bindings: Object.fromEntries(compiled.bindings),
+  actionBindings: Object.fromEntries(compiled.actionBindings),
+  baseUrl,
+  credentialId,
+});
+```
+
+A bound action calls the operation once, never retried, with the reads'
+base URL, credential and origin allowlist; only the approved parameters go
+up, and the response is validated against the approved fields on the way
+back. A runtime in `actionRuntimes` for the same id outranks the binding.
+`POST`, `PUT`, `PATCH` and `DELETE` can be bound; a `204` answers with the
+empty object. Naming an action changes the review hash, so an old decisions
+file does not bind to a review that gained a write.
+
 The press now goes to `POST /api/actions` before the host's `onAction` sees
 it, and `act()` resolves to what the service answered:
 
@@ -1321,8 +1370,11 @@ Six limits, all overridable:
   registered action from a visitor's press on a component wired to it — §4
   "Actions the service runs" — with server-side authorization, validation,
   confirmation where the policy asks, and an audit line for every outcome.
-  Actions bound to OpenAPI or GraphQL operations, and a review-app step for
-  approving them, are not built: today an action is the host's own code.
+  An action is the host's own code, or a binding to an OpenAPI operation
+  decided in the same review as the reads. On both paths the host's
+  `openapi.resolveHeaders` can scope each upstream call to the visitor's
+  session. GraphQL mutations and a review-app
+  step for approving actions are not built.
 - **Multi-tenant catalog namespaces.** `createCapabilityCatalogStore` and
   `createSiteCatalogStore` are in-memory because a published capability holds a
   live executor closure. Durability is
