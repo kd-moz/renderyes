@@ -10,6 +10,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ErrorInfo,
   type ReactNode,
 } from "react";
@@ -117,6 +118,12 @@ export function useLiveSurfaces(
   enabled = true,
 ): LiveSurfaces {
   const live = useRef<LiveProcessor | null>(null);
+  // Bumped when the effect below finds the processor gone while the view is
+  // still mounted: React StrictMode runs mount, cleanup, mount in
+  // development, and the cleanup disposed the processor the memo built. A
+  // disposed surface renders nothing, with no error, which is how a card
+  // vanished from a dev build while every test passed.
+  const [generation, setGeneration] = useState(0);
   const result = useMemo<LiveSurfaces>(() => {
     if (!enabled || messages.length === 0) {
       live.current?.processor.dispose();
@@ -161,14 +168,19 @@ export function useLiveSurfaces(
           cause instanceof Error ? cause.message : "Could not read the composed result.",
       };
     }
-  }, [enabled, catalog, messages, listener]);
-  useEffect(
-    () => () => {
+    // `generation` is what rebuilds after a StrictMode cleanup.
+  }, [enabled, catalog, messages, listener, generation]);
+  useEffect(() => {
+    if (live.current === null && enabled && messages.length > 0) {
+      setGeneration((current) => current + 1);
+    }
+    return () => {
       live.current?.processor.dispose();
       live.current = null;
-    },
-    [],
-  );
+    };
+    // Mount and unmount only; a remount after a StrictMode cleanup is what
+    // the body detects.
+  }, []);
   return result;
 }
 
